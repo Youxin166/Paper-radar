@@ -109,7 +109,7 @@ with st.sidebar:
     if st.button("🔄 立刻刷新（绕过缓存）"):
         st.cache_data.clear()
         st.rerun()
-    st.caption("关键词组在 paper_radar.py 的 KEYWORD_GROUPS 里改")
+    st.caption("关键词组在 paper_radar.py 的 KEYWORD_GROUPS 里改；分数来自 scores.json，没分数先运行 score.py")
 
 st.title("📡 论文雷达")
 #st.write(f"调试：min_score={min_score}，已打分 {len(scores)} 篇")
