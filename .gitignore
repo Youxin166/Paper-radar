@@ -1,0 +1,24 @@
+# 密钥，永远不进仓库
+.env
+*.env
+.streamlit/secrets.toml
+
+# 本地运行数据（抓取结果、打分缓存、收藏/已读状态）
+papers.json
+papers.csv
+papers_scored.json
+papers_scored.csv
+scores.json
+radar_state.json
+
+# Python 缓存
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
