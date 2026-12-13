@@ -10,6 +10,7 @@ papers_scored.json
 papers_scored.csv
 scores.json
 radar_state.json
+config.json
 
 # Python 缓存
 __pycache__/

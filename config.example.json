@@ -1,0 +1,46 @@
+{
+  "profile_name_zh": "AI × 油藏数值模拟",
+  "research_direction_zh": "AI 与油藏数值模拟：物理信息神经网络、神经算子、历史拟合、多孔介质流动、二氧化碳封存",
+  "sources": ["arxiv"],
+  "keyword_groups": [
+    {
+      "name_zh": "物理信息神经网络",
+      "keywords_zh": ["物理信息神经网络", "PINN"],
+      "query_en": "\"physics-informed neural network\""
+    },
+    {
+      "name_zh": "神经算子",
+      "keywords_zh": ["神经算子", "傅里叶神经算子", "FNO"],
+      "query_en": "\"neural operator\" OR \"fourier neural operator\""
+    },
+    {
+      "name_zh": "油藏模拟与人工智能",
+      "keywords_zh": ["油藏数值模拟", "机器学习"],
+      "query_en": "\"reservoir simulation\" AND \"machine learning\""
+    },
+    {
+      "name_zh": "历史拟合与深度学习",
+      "keywords_zh": ["历史拟合", "深度学习"],
+      "query_en": "\"history matching\" AND \"deep learning\""
+    },
+    {
+      "name_zh": "多孔介质流动",
+      "keywords_zh": ["多孔介质", "神经网络"],
+      "query_en": "\"porous media\" AND \"neural network\""
+    },
+    {
+      "name_zh": "科学机器学习",
+      "keywords_zh": ["科学机器学习", "偏微分方程"],
+      "query_en": "\"scientific machine learning\" AND \"partial differential equation\""
+    },
+    {
+      "name_zh": "二氧化碳封存与机器学习",
+      "keywords_zh": ["二氧化碳封存", "碳封存", "机器学习"],
+      "query_en": "\"carbon storage\" AND \"machine learning\""
+    }
+  ],
+  "scoring": {
+    "high_zh": "与研究方向高度相关、方法可迁移、值得精读",
+    "low_zh": "只是泛泛提到相关概念，与研究问题关系较弱"
+  }
+}

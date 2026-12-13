@@ -20,7 +20,9 @@
 你会练到：模块导入复用、网页状态管理、缓存、把脚本变成应用。
 下一步可以接第二步的大模型打分（README 里有路线图），分数直接显示在卡片上。
 """
-
+from  paper_radar import KEYWORD_GROUPS, fetch_group
+from radar_config import load_config,save_config
+from query_expansion import expand_keywords
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -36,6 +38,7 @@ SCORES_FILE = Path(__file__).with_name("scores.json")
 
 st.set_page_config(page_title="论文雷达", page_icon="📡", layout="wide")
 
+config = load_config()
 
 # ---------------------------------------------------------------------------
 # 收藏 / 已读状态：存成本地 JSON，重启不丢
@@ -93,6 +96,52 @@ scores = load_scores()
 
 with st.sidebar:
     st.header("🎛️ 雷达控制面板")
+    with st.expander("⚙️ 设置我的研究方向"):
+        with st.form("profile_form"):
+            profile_name = st.text_input("方向名称", config["profile_name_zh"])
+            direction = st.text_area(
+                "研究方向（用中文自然描述，越具体越好）",
+                config["research_direction_zh"],
+                placeholder="例如：我做目标检测，主要关注小目标和遮挡场景下如何提高精度，偏向 Transformer 和轻量化方法，不太关心图像分类",
+                height=140,
+            )
+            submitted = st.form_submit_button("保存设置")
+            if submitted:
+                new_config = dict(config)
+                new_config["profile_name_zh"] = profile_name
+                new_config["research_direction_zh"] = direction
+                save_config(new_config)
+                st.cache_data.clear()
+                st.success("已保存，正在刷新")
+                st.rerun()
+
+        if st.button("✨ 根据研究方向自动生成英文检索组"):
+            try:
+                with st.spinner("正在理解你的研究方向并生成检索组…"):
+                    draft = expand_keywords(config["research_direction_zh"], [])
+                st.session_state["draft_groups"] = draft
+            except Exception as e:
+                st.error(f"生成失败：{e}")
+
+        draft_groups = st.session_state.get("draft_groups")
+        if draft_groups:
+            st.caption("生成草稿（确认无误再保存）：")
+            for group in draft_groups:
+                st.caption(f"· {group['name_zh']} → {group['query_en']}")
+            if st.button("✅ 确认保存检索组"):
+                new_config = dict(config)
+                new_config["keyword_groups"] = draft_groups
+                save_config(new_config)
+                del st.session_state["draft_groups"]
+                st.cache_data.clear()
+                st.success("检索组已保存，正在刷新")
+                st.rerun()
+
+        if config.get("keyword_groups"):
+            st.caption("当前生效的检索组：")
+            for group in config["keyword_groups"]:
+                st.caption(f"· {group['name_zh']} → {group['query_en']}")
+
     days = st.slider("抓最近几天", min_value=1, max_value=30, value=7)
     max_per_group = st.slider("每组关键词最多抓取", min_value=5, max_value=50, value=20, step=5)
     chosen_groups = st.multiselect(
