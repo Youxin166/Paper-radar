@@ -112,7 +112,6 @@ with st.sidebar:
     st.caption("关键词组在 paper_radar.py 的 KEYWORD_GROUPS 里改；分数来自 scores.json，没分数先运行 score.py")
 
 st.title("📡 论文雷达")
-#st.write(f"调试：min_score={min_score}，已打分 {len(scores)} 篇")
 st.caption("AI × 油藏数值模拟 · arXiv 最新论文")
 
 if not chosen_groups:
