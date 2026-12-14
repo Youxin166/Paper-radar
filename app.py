@@ -6,6 +6,8 @@
 """
 
 import json
+import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -14,6 +16,7 @@ import streamlit as st
 from paper_radar import fetch_group
 from query_expansion import expand_keywords
 from radar_config import keyword_groups, load_config, save_config
+from score import build_system_prompt, llm_score, rule_score, rule_terms
 
 STATE_FILE = Path(__file__).with_name("radar_state.json")
 SCORES_FILE = Path(__file__).with_name("scores.json")
@@ -59,7 +62,7 @@ def paper_id(p: dict) -> str:
     return p.get("paper_id") or f"arxiv:{p['arxiv_id']}"
 
 
-@st.cache_data(ttl=3600, show_spinner="正在抓取最新论文…")
+@st.cache_data(ttl=3600, show_spinner=False)
 def fetch_papers(groups: tuple, days: int, max_per_group: int) -> list[dict]:
     """groups 是 ((组名, 中立检索式), ...)；缓存键包含检索式，
     换方向后自动抓新方向，不会命中旧缓存。"""
@@ -133,8 +136,27 @@ with st.sidebar:
             for group in config["keyword_groups"]:
                 st.caption(f"· {group['name_zh']} → {group['query_en']}")
 
-    days = st.slider("抓最近几天", min_value=1, max_value=30, value=7)
-    max_per_group = st.slider("每组最多抓取", min_value=5, max_value=50, value=20, step=5)
+    # 时间范围用档位选择：从最近一周到最近 10 年。
+    # 原理：天数跨度太大，线性滑杆在小范围没法精细调；档位更符合用户意图。
+    range_options = {
+        "最近 7 天": 7,
+        "最近 30 天": 30,
+        "最近 3 个月": 90,
+        "最近 1 年": 365,
+        "最近 3 年": 365 * 3,
+        "最近 5 年": 365 * 5,
+        "最近 10 年": 365 * 10,
+    }
+    range_label = st.select_slider(
+        "抓取时间范围",
+        options=list(range_options.keys()),
+        value="最近 30 天",
+    )
+    days = range_options[range_label]
+    max_per_group = st.slider("每组最多抓取", min_value=5, max_value=200, value=20, step=5)
+    score_limit = st.slider("自动打分篇数", min_value=5, max_value=100, value=20, step=5)
+    if days >= 365 and max_per_group < 50:
+        st.caption("提示：时间范围大时，建议把每组抓取数量调到 50 以上，否则只会拿到最新的一小批。")
     chosen = st.multiselect(
         "盯哪些方向",
         options=list(GROUPS.keys()),
@@ -149,7 +171,7 @@ with st.sidebar:
     if st.button("🔄 立刻刷新（绕过缓存）"):
         st.cache_data.clear()
         st.rerun()
-    st.caption("检索组在上方设置里自动生成；分数来自 scores.json，没分数先运行 score.py")
+    st.caption("先在上方设置好研究方向，再点主区域的「开始抓取并打分」")
 
 st.title("📡 论文雷达")
 st.caption(f"{config['profile_name_zh']} · 最新论文")
@@ -161,7 +183,77 @@ if not chosen:
     st.info("在左边至少勾选一个方向，雷达才有东西可盯")
     st.stop()
 
-papers = fetch_papers(tuple((name, GROUPS[name]) for name in chosen), days, max_per_group)
+# 流程：先设置方向，用户点按钮后才抓取，抓完立刻自动打分。
+# 原理：不在打开页面时自动抓，避免方向没设好就浪费抓取和打分调用；
+# 结果存 session_state，筛选/收藏等交互重跑页面时不重复抓取打分。
+run_key = (tuple((name, GROUPS[name]) for name in chosen), days, max_per_group)
+if st.button("🚀 开始抓取并打分", type="primary"):
+    with st.spinner("正在抓取最新论文…"):
+        fetched = fetch_papers(run_key[0], days, max_per_group)
+    cache = load_scores()
+    system_prompt = build_system_prompt(config)
+    terms = rule_terms(config)
+    api_key = os.environ.get("RADAR_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    base = os.environ.get("RADAR_API_BASE", "https://api.openai.com/v1")
+    model = os.environ.get("RADAR_MODEL", "gpt-4o-mini")
+    todo = [p for p in fetched if paper_id(p) not in cache][:score_limit]
+    if todo:
+        progress = st.progress(0, text=f"正在打分 0/{len(todo)}")
+        for i, p in enumerate(todo, 1):
+            pid = paper_id(p)
+            if api_key:
+                try:
+                    result = llm_score(p, system_prompt, api_key, base, model)
+                    time.sleep(1.5)
+                except Exception:
+                    result = rule_score(p, terms)
+            else:
+                result = rule_score(p, terms)
+            cache[pid] = result
+            SCORES_FILE.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+            progress.progress(i / len(todo), text=f"正在打分 {i}/{len(todo)}")
+        progress.empty()
+    st.session_state["run_key"] = run_key
+    st.session_state["papers"] = fetched
+    st.session_state["scores"] = cache
+    st.success(f"完成：抓到 {len(fetched)} 篇，已打分 {min(len(fetched), score_limit)} 篇")
+
+if st.session_state.get("run_key") != run_key:
+    st.info("先在左侧设置好研究方向并生成/选择检索组，然后点上方按钮开始抓取并打分。")
+    st.stop()
+
+papers = st.session_state["papers"]
+scores = st.session_state["scores"]
+
+# 改打分篇数只补打分，不重新抓取：打分篇数不进 run_key 指纹。
+unscored = [p for p in papers if paper_id(p) not in scores]
+scored_count = len(papers) - len(unscored)
+if unscored and score_limit > scored_count:
+    need = min(score_limit - scored_count, len(unscored))
+    if st.button(f"✨ 按新篇数补打分（再打 {need} 篇，不重新抓取）"):
+        system_prompt = build_system_prompt(config)
+        terms = rule_terms(config)
+        api_key = os.environ.get("RADAR_API_KEY") or os.environ.get("OPENAI_API_KEY")
+        base = os.environ.get("RADAR_API_BASE", "https://api.openai.com/v1")
+        model = os.environ.get("RADAR_MODEL", "gpt-4o-mini")
+        progress = st.progress(0, text=f"正在补打分 0/{need}")
+        for i, p in enumerate(unscored[:need], 1):
+            if api_key:
+                try:
+                    result = llm_score(p, system_prompt, api_key, base, model)
+                    time.sleep(1.5)
+                except Exception:
+                    result = rule_score(p, terms)
+            else:
+                result = rule_score(p, terms)
+            scores[paper_id(p)] = result
+            SCORES_FILE.write_text(
+                json.dumps(scores, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            progress.progress(i / need, text=f"正在补打分 {i}/{need}")
+        progress.empty()
+        st.session_state["scores"] = scores
+        st.rerun()
 keyword = st.text_input("🔍 在标题和摘要里搜关键词", "")
 
 
@@ -221,7 +313,7 @@ for p in shown:
         if info:
             st.markdown(f"**相关性 {info['score']}/10** · {info['comment']}  `[{info.get('source', '')}]`")
         else:
-            st.caption("尚未打分：先运行 score.py 给这批论文打分")
+            st.caption("尚未打分：超出本次自动打分篇数")
 
         with st.expander("看摘要"):
             st.write(p["summary"])
