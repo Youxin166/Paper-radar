@@ -1,0 +1,19 @@
+services:
+  paper-radar:
+    build: .
+    container_name: paper-radar
+    ports:
+      - "8501:8501"
+    environment:
+      # key 从宿主机环境变量传入，不写进镜像和代码
+      RADAR_API_KEY: ${RADAR_API_KEY:-}
+      RADAR_API_BASE: ${RADAR_API_BASE:-https://api.deepseek.com/v1}
+      RADAR_MODEL: ${RADAR_MODEL:-deepseek-chat}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+    volumes:
+      # 个人数据持久化：容器删了重建，配置/收藏/分数还在宿主机
+      # 首次启动前先在项目文件夹建好这三个空文件，否则 Docker 会把它们建成文件夹
+      - ./config.json:/app/config.json
+      - ./radar_state.json:/app/radar_state.json
+      - ./scores.json:/app/scores.json
+    restart: unless-stopped
