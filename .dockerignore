@@ -1,0 +1,15 @@
+.git
+__pycache__
+*.pyc
+.venv
+venv
+.env
+config.json
+papers.json
+papers.csv
+papers_scored.json
+papers_scored.csv
+scores.json
+radar_state.json
+data
+*.md
