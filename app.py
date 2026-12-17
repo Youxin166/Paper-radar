@@ -7,12 +7,14 @@
 
 import json
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import streamlit as st
 
+from openalex_source import fetch_openalex
 from paper_radar import fetch_group
 from query_expansion import expand_keywords
 from radar_config import keyword_groups, load_config, save_config
@@ -62,26 +64,48 @@ def paper_id(p: dict) -> str:
     return p.get("paper_id") or f"arxiv:{p['arxiv_id']}"
 
 
+def dedupe_key(p: dict) -> str:
+    """跨来源去重键：优先 DOI，其次规范化标题。同一篇在不同来源 ID 不同，DOI 全球唯一。"""
+    doi = (p.get("doi") or "").strip().lower()
+    if doi:
+        return f"doi:{doi}"
+    title = re.sub(r"[^a-z0-9]+", " ", p["title"].lower()).strip()
+    return f"title:{title}"
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
-def fetch_papers(groups: tuple, days: int, max_per_group: int) -> list[dict]:
-    """groups 是 ((组名, 中立检索式), ...)；缓存键包含检索式，
-    换方向后自动抓新方向，不会命中旧缓存。"""
+def fetch_papers(groups: tuple, days: int, max_per_group: int, sources: tuple) -> list[dict]:
+    """多来源抓取：每个来源一个适配器，输出统一格式后跨来源去重。
+    某个来源失败不影响其他来源。"""
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     seen: dict[str, dict] = {}
     for group_name, query in groups:
-        for p in fetch_group(query, max_per_group):
+        fetched = []
+        if "arxiv" in sources:
+            fetched += fetch_group(query, max_per_group)
+        if "openalex" in sources:
+            fetched += fetch_openalex(query, max_per_group, days)
+        for p in fetched:
             try:
                 pub = datetime.fromisoformat(p["published"].replace("Z", "+00:00"))
+                if pub.tzinfo is None:
+                    pub = pub.replace(tzinfo=timezone.utc)
             except ValueError:
                 continue
             if pub < cutoff:
                 continue
-            pid = paper_id(p)
-            if pid in seen:
-                seen[pid]["groups"].append(group_name)
+            key = dedupe_key(p)
+            if key in seen:
+                if group_name not in seen[key]["groups"]:
+                    seen[key]["groups"].append(group_name)
+                # 保留信息更全的那份：有开放获取链接优先
+                if p.get("is_oa") and not seen[key].get("is_oa"):
+                    groups_old = seen[key]["groups"]
+                    seen[key] = p
+                    seen[key]["groups"] = groups_old
             else:
                 p["groups"] = [group_name]
-                seen[pid] = p
+                seen[key] = p
     return sorted(seen.values(), key=lambda p: p["published"], reverse=True)
 
 
@@ -157,6 +181,13 @@ with st.sidebar:
     score_limit = st.slider("自动打分篇数", min_value=5, max_value=100, value=20, step=5)
     if days >= 365 and max_per_group < 50:
         st.caption("提示：时间范围大时，建议把每组抓取数量调到 50 以上，否则只会拿到最新的一小批。")
+    source_labels = {"arXiv 预印本": "arxiv", "OpenAlex 期刊/会议": "openalex"}
+    chosen_source_labels = st.multiselect(
+        "文献来源",
+        options=list(source_labels.keys()),
+        default=list(source_labels.keys()),
+    )
+    sources = tuple(source_labels[x] for x in chosen_source_labels)
     chosen = st.multiselect(
         "盯哪些方向",
         options=list(GROUPS.keys()),
@@ -182,14 +213,17 @@ if not GROUPS:
 if not chosen:
     st.info("在左边至少勾选一个方向，雷达才有东西可盯")
     st.stop()
+if not sources:
+    st.info("在左边至少勾选一个文献来源")
+    st.stop()
 
 # 流程：先设置方向，用户点按钮后才抓取，抓完立刻自动打分。
 # 原理：不在打开页面时自动抓，避免方向没设好就浪费抓取和打分调用；
 # 结果存 session_state，筛选/收藏等交互重跑页面时不重复抓取打分。
-run_key = (tuple((name, GROUPS[name]) for name in chosen), days, max_per_group)
+run_key = (tuple((name, GROUPS[name]) for name in chosen), days, max_per_group, sources)
 if st.button("🚀 开始抓取并打分", type="primary"):
     with st.spinner("正在抓取最新论文…"):
-        fetched = fetch_papers(run_key[0], days, max_per_group)
+        fetched = fetch_papers(run_key[0], days, max_per_group, sources)
     cache = load_scores()
     system_prompt = build_system_prompt(config)
     terms = rule_terms(config)
@@ -292,6 +326,9 @@ for p in shown:
                 f"{p['published'][:10]} · {'、'.join(p['authors'][:4])}"
                 + (" 等" if len(p["authors"]) > 4 else "")
                 + f" · 🏷️ {' / '.join(p['groups'])}"
+                + f" · 来源 {p.get('source', 'arxiv')}"
+                + (f" · {p['venue']}" if p.get("venue") else "")
+                + (" · 🔓开放获取" if p.get("is_oa") else "")
             )
         with col_btn:
             if st.button("⭐ 已收藏" if is_starred else "☆ 收藏", key=f"star_{pid}"):
